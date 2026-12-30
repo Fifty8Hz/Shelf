@@ -1,6 +1,7 @@
 # Shelf
 
 A simpler game launcher for windows, no unnecessary features just your apps and games. 
+  ![App Demo](/demo.png)
 
 ## Features
 
