@@ -1,0 +1,167 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shelf</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#000;--panel:#121212;--raise:#1f1f1f;--hover:#2a2a2a;--text:#fff;--dim:#a7a7a7;--accent:#ff6b4a}
+*{box-sizing:border-box;margin:0}
+body{font:14px Figtree,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);height:100vh;display:grid;grid-template-columns:230px 1fr;gap:8px;padding:8px;user-select:none;overflow:hidden}
+aside,main{background:var(--panel);border-radius:10px;min-height:0}
+aside{display:flex;flex-direction:column;padding:20px 10px;gap:2px}
+h1{font-size:22px;font-weight:800;padding:0 12px 18px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible,.card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+nav button{display:block;width:100%;text-align:left;padding:10px 12px;border-radius:6px;color:var(--dim);font-weight:600;font-size:15px}
+nav button:hover{color:var(--text)} nav button.on{background:var(--raise);color:var(--text)}
+.add{margin-top:auto;display:grid;gap:8px}
+.pill{border-radius:99px;padding:10px 18px;font-weight:600;background:var(--raise)}
+.pill:hover{background:var(--hover)} .pill.main{background:var(--text);color:#000}
+main{overflow-y:auto;padding:20px 24px 40px}
+input[type=search]{width:min(360px,100%);padding:11px 18px;border-radius:99px;border:0;background:var(--raise);color:var(--text);font:inherit}
+h2{font-size:24px;font-weight:800;margin:28px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.card{padding:10px;border-radius:8px;cursor:pointer;position:relative;min-width:0}
+.card:hover,.card:focus-within{background:var(--raise)}
+.art{aspect-ratio:2/3;border-radius:6px;overflow:hidden;position:relative;display:grid;place-items:center;font-size:56px;font-weight:800}
+.apps .art{aspect-ratio:1}
+.art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.play{position:absolute;right:8px;bottom:8px;width:44px;height:44px;border-radius:50%;background:var(--accent);display:grid;place-items:center;opacity:0;box-shadow:0 6px 16px #0008}
+.play::after{content:"";border:8px solid transparent;border-left:13px solid #000;margin-left:9px}
+.card:hover .play,.play:focus-visible{opacity:1}
+.name{font-weight:600;margin-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{display:flex;justify-content:space-between;color:var(--dim);font-size:13px;margin-top:2px}
+.more{color:var(--dim);letter-spacing:1px;padding:0 4px}
+.empty{color:var(--dim);margin-top:40px;font-size:16px}
+#menu{position:fixed;background:#282828;border-radius:6px;padding:4px;min-width:200px;box-shadow:0 12px 30px #000a;z-index:5}
+#menu button{display:block;width:100%;text-align:left;padding:9px 12px;border-radius:4px} #menu button:hover{background:#3e3e3e}
+dialog{margin:auto;width:min(520px,92vw);background:#181818;color:var(--text);border:0;border-radius:12px;padding:22px}
+dialog::backdrop{background:#000b}
+#list{height:45vh;overflow:auto;margin:12px 0}
+#list label{display:flex;gap:12px;padding:8px;border-radius:6px} #list label:hover{background:var(--hover)}
+#list span:last-child{margin-left:auto;color:var(--dim)}
+input[type=checkbox]{accent-color:var(--accent)}
+.row{display:flex;gap:8px;justify-content:flex-end}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--text);color:#000;padding:10px 18px;border-radius:8px;font-weight:600}
+[hidden]{display:none!important}
+</style></head><body>
+<aside><h1>Shelf</h1><nav id="nav"></nav>
+<div class="add"><button class="pill main" id="scanBtn">Find my apps</button><button class="pill" id="addBtn">Add a file</button></div></aside>
+<main><input type="search" id="q" placeholder="Search your library" aria-label="Search your library"><div id="content"></div></main>
+<div id="menu" hidden></div>
+<dialog id="scan"><h2 style="margin:0 0 12px">Add to your library</h2><input type="search" id="sq" placeholder="Filter results"><div id="list"></div>
+<div class="row"><button class="pill" id="cancel">Cancel</button><button class="pill main" id="confirm">Add selected</button></div></dialog>
+<dialog id="ren"><h2 style="margin:0 0 12px">Rename</h2><input type="search" id="rn" style="width:100%"><div class="row" style="margin-top:16px"><button class="pill" id="rc">Cancel</button><button class="pill main" id="rs">Save name</button></div></dialog>
+<div id="toast" hidden></div>
+<script>
+const $=s=>document.querySelector(s), views=["Favourites","Home","Games","Apps"];
+let lib=[], view="Favourites", found=[], chosen=new Set(), api, timer, renaming;
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const btn=(cls,text,fn)=>{const b=el("button",cls,text);b.onclick=e=>{e.stopPropagation();fn(e)};return b};
+function toast(t){$("#toast").textContent=t;$("#toast").hidden=false;clearTimeout(timer);timer=setTimeout(()=>$("#toast").hidden=true,2600)}
+const save=()=>api.save(lib).catch(()=>toast("Couldn’t save your library"));
+const commit=()=>{save();render();fetchArt()};
+let fetching=false;
+const tried=new Set();
+async function fetchArt(){
+  if(fetching)return;
+  fetching=true;
+  let i;
+  while((i=lib.find(x=>x.kind==="game"&&!x.art&&!x.checked&&!tried.has(x.id)))){
+    tried.add(i.id);
+    try{
+      const r=await api.find_art(i.name,i.target);
+      if(!i.art)i.art=r.art;
+      i.logo=r.logo;i.checked=r.checked;
+      save();render();
+    }catch{}
+  }
+  fetching=false;
+}
+function add(item){
+  if(lib.some(x=>x.target===item.target))return false;
+  lib.push({...item,id:crypto.randomUUID(),fav:false,played:0});return true;
+}
+async function play(i){
+  if(await api.launch(i.target)){i.played=Date.now();commit();toast("Opening "+i.name)}
+  else toast("Couldn’t open "+i.name+". Remove it and add it again.");
+}
+function card(i){
+  const c=el("div","card"), art=el("div","art",i.name[0].toUpperCase());
+  c.tabIndex=0;
+  art.style.background=`hsl(${[...i.name].reduce((a,ch)=>a+ch.charCodeAt(0),0)*37%360} 35% 28%)`;
+  const sources=[i.art,i.logo].filter(Boolean);
+  if(sources.length){
+    const img=el("img");img.alt="";
+    const next=()=>{const s=sources.shift();if(!s)return img.remove();img.style.objectFit=s===i.logo?"contain":"cover";img.src=s};
+    img.onerror=next;next();art.append(img);
+  }
+  const p=btn("play","",()=>play(i));p.setAttribute("aria-label","Play "+i.name);art.append(p);
+  const meta=el("div","meta");
+  const more=btn("more","•••",e=>menu(e,i));more.setAttribute("aria-label","Options for "+i.name);
+  meta.append(el("span","",i.source),more);
+  c.append(art,el("div","name",i.name),meta);
+  c.ondblclick=()=>play(i);
+  c.onkeydown=e=>{if(e.key==="Enter"&&e.target===c)play(i)};
+  c.oncontextmenu=e=>{e.preventDefault();menu(e,i)};
+  return c;
+}
+function section(title,items,apps){
+  if(!items.length)return;
+  const g=el("div","grid"+(apps?" apps":""));g.append(...items.map(card));
+  $("#content").append(el("h2","",title),g);
+}
+function render(){
+  $("#nav").replaceChildren(...views.map(v=>btn(v===view?"on":"",v,()=>{view=v;render()})));
+  $("#content").replaceChildren();
+  const q=$("#q").value.toLowerCase();
+  const all=lib.filter(i=>i.name.toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name));
+  const games=all.filter(i=>i.kind==="game"), apps=all.filter(i=>i.kind==="app");
+  if(view==="Home"){
+    if(!q)section("Jump back in",all.filter(i=>i.played).sort((a,b)=>b.played-a.played).slice(0,6));
+    section("Games",games);section("Apps",apps,true);
+  }else if(view==="Games")section("Games",games);
+  else if(view==="Apps")section("Apps",apps,true);
+  else section("Favourites",all.filter(i=>i.fav));
+  if(!$("#content").children.length)$("#content").append(el("p","empty",lib.length?(view==="Favourites"&&!q?"No favourites yet. Open Home and use ••• to add some.":"Nothing here yet."):"Your library is empty. Choose Find my apps to get started."));
+}
+function menu(e,i){
+  const m=$("#menu");
+  const item=(t,fn)=>btn("",t,()=>{m.hidden=true;fn()});
+  m.replaceChildren(
+    item("Play",()=>play(i)),
+    item("Change icon",async()=>{const a=await api.pick_icon();if(a==="too_big")toast("Choose an image under 4 MB");else if(a){i.art=a;commit()}}),
+    item("Find cover again",()=>{i.art="";i.checked=false;tried.delete(i.id);commit()}),
+    item("Rename",()=>{renaming=i;$("#rn").value=i.name;$("#ren").showModal()}),
+    item(i.fav?"Remove from favourites":"Add to favourites",()=>{i.fav=!i.fav;commit()}),
+    item(i.kind==="game"?"Move to apps":"Move to games",()=>{i.kind=i.kind==="game"?"app":"game";commit()}),
+    item("Remove from library",()=>{lib=lib.filter(x=>x!==i);commit()}));
+  m.hidden=false;
+  const r=e.target.getBoundingClientRect(), x=e.clientX||r.left, y=e.clientY||r.bottom;
+  m.style.left=Math.min(x,innerWidth-m.offsetWidth-8)+"px";
+  m.style.top=Math.min(y,innerHeight-m.offsetHeight-8)+"px";
+}
+function list(){
+  const q=$("#sq").value.toLowerCase();
+  $("#list").replaceChildren(...found.filter(f=>f.name.toLowerCase().includes(q)).map(f=>{
+    const l=el("label"), c=el("input");c.type="checkbox";c.checked=chosen.has(f);
+    c.onchange=()=>c.checked?chosen.add(f):chosen.delete(f);
+    l.append(c,el("span","",f.name),el("span","",f.source));return l;
+  }));
+}
+$("#scanBtn").onclick=async()=>{
+  const b=$("#scanBtn");b.disabled=true;b.textContent="Searching…";
+  try{
+    found=(await api.scan()).filter(f=>!lib.some(x=>x.target===f.target));
+    chosen=new Set(found.filter(f=>f.kind==="game"));
+    if(found.length){$("#sq").value="";list();$("#scan").showModal()}else toast("Nothing new found");
+  }catch{toast("Search failed. Use Add a file instead.")}
+  b.disabled=false;b.textContent="Find my apps";
+};
+$("#addBtn").onclick=async()=>{const i=await api.browse();if(i){add(i)?commit():toast("Already in your library")}};
+$("#confirm").onclick=()=>{chosen.forEach(add);$("#scan").close();commit()};
+$("#cancel").onclick=()=>$("#scan").close();
+$("#rc").onclick=()=>$("#ren").close();
+$("#rs").onclick=()=>{const n=$("#rn").value.trim();if(n){renaming.name=n;commit()}$("#ren").close()};
+$("#q").oninput=render;$("#sq").oninput=list;
+document.addEventListener("click",()=>$("#menu").hidden=true);
+document.addEventListener("keydown",e=>{if(e.key==="Escape")$("#menu").hidden=true});
+addEventListener("pywebviewready",async()=>{api=pywebview.api;lib=await api.load();render();fetchArt()});
+</script></body></html>
